@@ -547,7 +547,7 @@ function SatelliteMapView({
   );
 }
 
-export default function App() {
+export default function App({ onLogout }) {
   const [darkMode, setDarkMode] = useState(true);
   const [properties, setProperties] = useState(INITIAL_PROPERTIES);
   const [selectedProp, setSelectedProp] = useState(INITIAL_PROPERTIES[0]);
@@ -709,6 +709,14 @@ export default function App() {
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs ${cardBg}`}
             >
               {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs ${cardBg}`}
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sair
             </button>
           </div>
         </div>
