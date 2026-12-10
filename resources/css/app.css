@@ -1,3 +1,15 @@
 ﻿@tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Garante que os blocos de satélite do Leaflet aparecem corretamente */
+.leaflet-container img.leaflet-tile {
+  max-width: none !important;
+  max-height: none !important;
+  mix-blend-mode: normal !important;
+  opacity: 1 !important;
+}
+
+.leaflet-tile-pane {
+  z-index: 200 !important;
+}

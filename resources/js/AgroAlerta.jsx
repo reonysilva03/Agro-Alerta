@@ -316,7 +316,15 @@ function SatelliteMapView({
   const [newPropCity, setNewPropCity] = useState('Caxias - MA');
   const [newPropPhone, setNewPropPhone] = useState('+5599991234567');
 
-  useEffect(() => {
+ useEffect(() => {
+    if (!document.getElementById('leaflet-css')) {
+      const link = document.createElement('link');
+      link.id = 'leaflet-css';
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      document.head.appendChild(link);
+    }
+
     if (window.L) {
       setLeafletReady(true);
       return;
@@ -332,8 +340,8 @@ function SatelliteMapView({
     script.async = true;
     script.onload = () => setLeafletReady(true);
     document.body.appendChild(script);
-  }, []);
-
+ }, []);
+  
   useEffect(() => {
     if (!leafletReady || !mapContainerRef.current || mapInstanceRef.current) return;
     const L = window.L;
