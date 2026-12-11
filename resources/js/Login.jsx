@@ -127,8 +127,8 @@ export default function Login({ onLogin }) {
 
             <div className="mt-6 rounded-lg border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-400">
               <p className="font-semibold text-slate-300">Acesso de demonstração</p>
-              <p className="mt-1">E-mail: {DEMO_EMAIL}</p>
-              <p>Senha: {DEMO_PASSWORD}</p>
+              <p className="mt-1">E-mail  : {DEMO_EMAIL}</p>
+              <p>Senha:  {DEMO_PASSWORD}</p>
             </div>
           </form>
         </section>
