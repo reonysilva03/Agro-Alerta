@@ -547,7 +547,39 @@ function SatelliteMapView({
   );
 }
 
-export default function App({ onLogout }) {
+// Converte polígono [[lat, lng], ...] do MySQL para o formato GeoJSON do mapa
+function mapApiPropertyToFrontend(prop, fallbackPhone) {
+  const ring = (prop.poligono || [
+    [-4.8720, -43.3720],
+    [-4.8720, -43.3420],
+    [-4.8980, -43.3420],
+    [-4.8980, -43.3720],
+  ]).map(([lat, lng]) => [lng, lat]);
+
+  if (ring.length > 0) {
+    const first = ring[0];
+    const last = ring[ring.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) {
+      ring.push([...first]);
+    }
+  }
+
+  return {
+    id: prop.id,
+    name: prop.nome,
+    codigo_car: prop.codigo_car || '',
+    city: prop.municipio || 'Caxias - MA',
+    phone: fallbackPhone || '+5599991234567',
+    area_ha: Number(prop.area_ha || 0),
+    perimeter_km: Number(prop.perimetro_km || 0),
+    boundary_geojson: {
+      type: 'Polygon',
+      coordinates: [ring],
+    },
+  };
+}
+
+export default function App({ user, token, onLogout }) {
   const [darkMode, setDarkMode] = useState(true);
   const [properties, setProperties] = useState(INITIAL_PROPERTIES);
   const [selectedProp, setSelectedProp] = useState(INITIAL_PROPERTIES[0]);
@@ -556,15 +588,74 @@ export default function App({ onLogout }) {
 
   const alerts = selectedProp ? alertsMap[selectedProp.id] ?? [] : [];
   const actions = selectedProp ? actionsMap[selectedProp.id] ?? [] : [];
-  const [selectedAlert, setSelectedAlert] = useState(INITIAL_ALERTS[1][0]);
+  const [selectedAlert, setSelectedAlert] = useState(INITIAL_ALERTS[1]?.[0] ?? null);
 
   const [isDrawingMode, setIsDrawingMode] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanBanner, setScanBanner] = useState(null);
   const [whatsappModal, setWhatsappModal] = useState(null);
   const [reportModal, setReportModal] = useState(false);
+  const [newFarmModal, setNewFarmModal] = useState(false);
+  const [newFarmName, setNewFarmName] = useState('');
+  const [newFarmCar, setNewFarmCar] = useState('');
+  const [newFarmCity, setNewFarmCity] = useState('');
+  const [savingFarm, setSavingFarm] = useState(false);
+
   const [actionType, setActionType] = useState('');
   const [actionResponsible, setActionResponsible] = useState('');
+
+  // Carrega propriedades reais do usuário logado no MySQL
+ // Carrega propriedades reais do usuário logado no MySQL
+  useEffect(() => {
+    if (!token) return;
+
+    fetch('/api/propriedades', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          const mapped = list.map((item) => mapApiPropertyToFrontend(item, user?.telefone));
+          setProperties(mapped);
+          setSelectedProp(mapped[0]);
+
+          setAlertsMap((prev) => ({
+            ...prev,
+            [mapped[0].id]: prev[mapped[0].id] ?? INITIAL_ALERTS[1] ?? [],
+          }));
+
+          //  SUBSTITUA O setActionsMap ANTIGO POR ESTE BLOCO 
+          const initialActionText = localStorage.getItem('agro_initial_action');
+          const baseActions = INITIAL_ACTIONS[1] ?? [];
+          const customActions = initialActionText
+            ? [
+                {
+                  id: Date.now(),
+                  property_id: mapped[0].id,
+                  type: initialActionText,
+                  responsible: 'Proprietário',
+                  performed_on: new Date().toISOString().slice(0, 10),
+                  completed: false,
+                },
+                ...baseActions,
+              ]
+            : baseActions;
+          if (initialActionText) localStorage.removeItem('agro_initial_action');
+
+          setActionsMap((prev) => ({
+            ...prev,
+            [mapped[0].id]: prev[mapped[0].id] ?? customActions,
+          }));
+          //  FIM DO BLOCO 
+        }
+      })
+      .catch(() => {
+        // Mantém fallback local caso a API falhe
+      });
+  }, [token]);
 
   useEffect(() => {
     const list = alertsMap[selectedProp?.id] ?? [];
@@ -601,13 +692,50 @@ export default function App({ onLogout }) {
     }, 600);
   };
 
-  const handleSaveDrawnPolygon = (payload) => {
+  // Salva o perímetro demarcado no satélite direto no MySQL
+  const handleSaveDrawnPolygon = async (payload) => {
+    const ringLonLat = payload.boundary?.coordinates?.[0] ?? [];
+    const poligonoLatLng = ringLonLat.map(([lng, lat]) => [lat, lng]);
+
+    if (token) {
+      try {
+        const res = await fetch('/api/propriedades', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            nome: payload.name,
+            municipio: payload.city || 'Caxias - MA',
+            area_ha: payload.area_ha,
+            perimetro_km: payload.perimeter_km,
+            poligono: poligonoLatLng,
+          }),
+        });
+
+        if (res.ok) {
+          const saved = await res.json();
+          const created = mapApiPropertyToFrontend(saved, user?.telefone);
+          setProperties((prev) => [...prev, created]);
+          setAlertsMap((prev) => ({ ...prev, [created.id]: [] }));
+          setActionsMap((prev) => ({ ...prev, [created.id]: [] }));
+          setSelectedProp(created);
+          setScanBanner(`Propriedade "${created.name}" (${created.area_ha} ha) salva no MySQL com sucesso!`);
+          return;
+        }
+      } catch {
+        // Fallback para estado local se houver falha de rede
+      }
+    }
+
     const newId = Date.now();
     const created = {
       id: newId,
       name: payload.name,
       city: payload.city || 'Caxias - MA',
-      phone: payload.phone || '+5599991234567',
+      phone: payload.phone || user?.telefone || '+5599991234567',
       area_ha: payload.area_ha,
       perimeter_km: payload.perimeter_km,
       boundary_geojson: payload.boundary,
@@ -617,6 +745,55 @@ export default function App({ onLogout }) {
     setActionsMap((prev) => ({ ...prev, [newId]: [] }));
     setSelectedProp(created);
     setScanBanner(`Propriedade "${created.name}" (${created.area_ha} ha) demarcada no satélite!`);
+  };
+
+  // Cadastro rápido de nova propriedade pelo botão "+ Fazenda" no cabeçalho
+  const handleCreateFarm = async (e) => {
+    e.preventDefault();
+    if (!newFarmName.trim() || savingFarm) return;
+    setSavingFarm(true);
+
+    const offset = (Math.random() - 0.5) * 0.04;
+    const defaultPoligono = [
+      [-4.872 + offset, -43.372 + offset],
+      [-4.872 + offset, -43.348 + offset],
+      [-4.892 + offset, -43.348 + offset],
+      [-4.892 + offset, -43.372 + offset],
+    ];
+
+    try {
+      const res = await fetch('/api/propriedades', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          nome: newFarmName.trim(),
+          codigo_car: newFarmCar.trim() || null,
+          municipio: newFarmCity.trim() || 'Caxias - MA',
+          area_ha: 850.0,
+          perimetro_km: 11.4,
+          poligono: defaultPoligono,
+        }),
+      });
+
+      if (res.ok) {
+        const saved = await res.json();
+        const created = mapApiPropertyToFrontend(saved, user?.telefone);
+        setProperties((prev) => [...prev, created]);
+        setAlertsMap((prev) => ({ ...prev, [created.id]: [] }));
+        setActionsMap((prev) => ({ ...prev, [created.id]: [] }));
+        setSelectedProp(created);
+        setNewFarmModal(false);
+        setNewFarmName('');
+        setNewFarmCar('');
+        setScanBanner(`Fazenda "${created.name}" cadastrada no banco! Clique em "Demarcar Área" para ajustar o perímetro exato.`);
+      }
+    } finally {
+      setSavingFarm(false);
+    }
   };
 
   const handleToggleAction = (action) => {
@@ -663,9 +840,16 @@ export default function App({ onLogout }) {
     <div className={`min-h-screen pb-12 font-sans ${pageBg}`}>
       <header className={`border-b px-4 py-3 sticky top-0 z-[450] ${darkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200 bg-white'}`}>
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Trees className="w-5 h-5 text-emerald-500" />
-            <span className="text-xl font-bold text-emerald-500">Agro Alerta</span>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Trees className="w-5 h-5 text-emerald-500" />
+              <span className="text-xl font-bold text-emerald-500">Agro Alerta</span>
+            </div>
+            {user?.name && (
+              <span className="hidden md:inline-block text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                Produtor: {user.name}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -678,6 +862,15 @@ export default function App({ onLogout }) {
                 <option key={p.id} value={p.id}>{p.name} ({p.area_ha} ha)</option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => setNewFarmModal(true)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${cardBg}`}
+              title="Cadastrar nova propriedade no banco"
+            >
+              + Fazenda
+            </button>
 
             <button
               type="button"
@@ -826,6 +1019,92 @@ export default function App({ onLogout }) {
         </div>
       </main>
 
+     {/* Modal de Cadastro de Nova Fazenda (MySQL) */}
+      {newFarmModal && (
+        <div className="fixed inset-0 z-[500] bg-black/75 flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const medida = newFarmCity.trim();
+              await handleCreateFarm(e);
+              if (medida) {
+                setActionsMap((prev) => ({
+                  ...prev,
+                  [selectedProp?.id]: [
+                    {
+                      id: Date.now() + 1,
+                      property_id: selectedProp?.id,
+                      type: medida,
+                      responsible: 'Proprietário',
+                      performed_on: new Date().toISOString().slice(0, 10),
+                      completed: false,
+                    },
+                    ...(prev[selectedProp?.id] ?? []),
+                  ],
+                }));
+              }
+              setNewFarmCity('');
+            }}
+            className="bg-slate-900 text-slate-100 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4"
+          >
+            <div className="flex justify-between items-center">
+              <h3 className="font-bold text-emerald-400">Nova Fazenda</h3>
+              <button type="button" onClick={() => setNewFarmModal(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-400 font-semibold mb-1">Nome da Fazenda *</label>
+                <input
+                  required
+                  value={newFarmName}
+                  onChange={(e) => setNewFarmName(e.target.value)}
+                  placeholder="Ex: Fazenda Boa Esperança"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 font-semibold mb-1">Número (WhatsApp) *</label>
+                <input
+                  required
+                  value={newFarmCar}
+                  onChange={(e) => setNewFarmCar(e.target.value)}
+                  placeholder="Ex: (99) 99999-9999"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 font-semibold mb-1">Medidas a serem tomadas *</label>
+                <input
+                  required
+                  value={newFarmCity}
+                  onChange={(e) => setNewFarmCity(e.target.value)}
+                  placeholder="Ex: Limpeza de aceiros e reserva de água"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setNewFarmModal(false)}
+                className="px-4 py-2 rounded-lg bg-slate-800 text-xs"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingFarm}
+                className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+              >
+                {savingFarm ? 'Salvando...' : 'Salvar Fazenda'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {whatsappModal && (
         <div className="fixed inset-0 z-[500] bg-black/75 flex items-center justify-center p-4">
           <div className="bg-slate-900 text-slate-100 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
@@ -849,6 +1128,7 @@ export default function App({ onLogout }) {
               <button onClick={() => setReportModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <div className="text-xs space-y-2">
+              <p><strong>Produtor:</strong> {user?.name || 'Gestor Rural'}</p>
               <p><strong>Propriedade:</strong> {selectedProp.name} ({selectedProp.area_ha} ha)</p>
               <p><strong>Focos Monitorados:</strong> {alerts.length}</p>
               <p><strong>Ações Concluídas:</strong> {completedCount} de {actions.length}</p>
